@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>3D Moving Flower</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: radial-gradient(circle at center, #1b2438 0%, #090d16 100%);
+      overflow: hidden;
+      height: 100vh;
+    }
+    canvas { display: block; width: 100vw; height: 100vh; }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <script>
+    const canvas = document.getElementById("scene");
+    const ctx = canvas.getContext("2d");
+
+    function resize() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    // Rotate a 3D point (x, y, z) around Y and X axes
+    function rotate3D(p, rotY, rotX) {
+      // Around Y axis
+      let cosY = Math.cos(rotY), sinY = Math.sin(rotY);
+      let x1 = p.x * cosY + p.z * sinY;
+      let z1 = -p.x * sinY + p.z * cosY;
+      let y1 = p.y;
+
+      // Around X axis
+      let cosX = Math.cos(rotX), sinX = Math.sin(rotX);
+      let y2 = y1 * cosX - z1 * sinX;
+      let z2 = y1 * sinX + z1 * cosX;
+
+      return { x: x1, y: y2, z: z2 };
+    }
+
+    // Project 3D point onto 2D screen with perspective
+    function project(p3, fov, cx, cy) {
+      const dist = fov / (fov + p3.z + 420);
+      return {
+        x: cx + p3.x * dist,
+        y: cy + p3.y * dist,
+        scale: dist,
+        z: p3.z
+      };
+    }
+
+    function draw(timeSec) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const cx = canvas.width / 2;
+      const cy = canvas.height / 2 + 20;
+      const fov = 600;
+
+      // Gentle sway & 3D rotation
+      const swayX = Math.sin(timeSec * 1.2) * 35;
+      const swayY = Math.cos(timeSec * 0.9) * 15;
+      const rotY = timeSec * 0.7;
+      const rotX = -0.55 + Math.sin(timeSec * 0.8) * 0.18;
+      const bloom = 0.65 + 0.35 * Math.sin(timeSec * 1.8); // Petals open and close
+
+      const shapes = []; // Collect 3D points/segments to sort back-to-front
+
+      // 3D stem points
+      const stemSegments = 18;
+      for (let i = 0; i <= stemSegments; i++) {
+        const t = i / stemSegments;
+        const sy = 25 + t * 220;
+        const sx = swayX * (1 - t * 0.7) + Math.sin(timeSec * 1.2 + t * 2) * 8 * t;
+        const sz = Math.cos(timeSec * 0.9 + t * 2) * 8 * t;
+        shapes.push({
+          type: "point",
+          p: { x: sx, y: sy, z: sz },
+          radius: 5,
+          color: "#2e8b57"
+        });
+      }
+
+      // Two layers of petals in 3D
+      const layers = [
+        { count: 6, len: 125, wid: 48, tilt: 0.35 + bloom * 0.65, hue: 335 },
+        { count: 8, len: 155, wid: 56, tilt: 0.75 + bloom * 0.65, hue: 348 }
+      ];
+
+      for (const layer of layers) {
+        for (let i = 0; i < layer.count; i++) {
+          const az = (i * Math.PI * 2) / layer.count + timeSec * 0.25;
+
+          // Build petal points along its length and width
+          const stepsU = 8;
+          const stepsV = 5;
+          for (let u = 1; u <= stepsU; u++) {
+            const tu = u / stepsU;
+            const profile = Math.sin(tu * Math.PI); // Tapered tip
+            const rDist = tu * layer.len;
+
+            for (let v = -stepsV; v <= stepsV; v++) {
+              const tv = v / stepsV;
+              const widthOffset = tv * layer.wid * profile;
+
+              // Cupped 3D petal shape
+              const localX = widthOffset;
+              const localZ = rDist * Math.cos(layer.tilt) - Math.abs(tv) * 14 * tu;
+              const localY = -rDist * Math.sin(layer.tilt) + (1 - profile) * 10;
+
+              // Rotate petal around vertical axis to its slot
+              const cosA = Math.cos(az), sinA = Math.sin(az);
+              const px = swayX + (localX * cosA - localZ * sinA);
+              const pz = localX * sinA + localZ * cosA;
+              const py = swayY + localY;
+
+              const lightness = Math.round(45 + tu * 25 + (1 - Math.abs(tv)) * 10);
+              shapes.push({
+                type: "point",
+                p: { x: px, y: py, z: pz },
+                radius: 13 * profile + 4,
+                color: `hsl(${layer.hue}, 85%, ${lightness}%)`
+              });
+            }
+          }
+        }
+      }
+
+      // Golden 3D flower center cluster
+      for (let i = 0; i < 24; i++) {
+        const phi = Math.acos(1 - (2 * (i + 0.5)) / 24);
+        const theta = Math.PI * (1 + Math.sqrt(5)) * i;
+        const r = 22;
+        shapes.push({
+          type: "point",
+          p: {
+            x: swayX + r * Math.sin(phi) * Math.cos(theta),
+            y: swayY + r * Math.cos(phi) - 6,
+            z: r * Math.sin(phi) * Math.sin(theta)
+          },
+          radius: 7,
+          color: "#ffcc33"
+        });
+      }
+
+      // Transform, depth-sort (farther Z drawn first), and render
+      const projected = shapes.map(item => {
+        const rot = rotate3D(item.p, rotY, rotX);
+        const proj = project(rot, fov, cx, cy);
+        return { ...item, proj };
+      });
+
+      projected.sort((a, b) => b.proj.z - a.proj.z);
+
+      for (const item of projected) {
+        ctx.beginPath();
+        ctx.arc(
+          item.proj.x,
+          item.proj.y,
+          Math.max(1.5, item.radius * item.proj.scale),
+          0,
+          Math.PI * 2
+        );
+        ctx.fillStyle = item.color;
+        ctx.fill();
+      }
+
+      requestAnimationFrame(t => draw(t / 1000));
+    }
+
+    requestAnimationFrame(t => draw(t / 1000));
+  </script>
+</body>
+</html>
